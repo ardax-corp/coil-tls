@@ -30,6 +30,17 @@ coil package --root ../coil-tls/src --allow-dload tls --dload-trusted tls --allo
 
 The packaged app looks for `libtls.so` in the natives cache, beside `app` or in its `lib/`. The package names the library only by its stem `tls`, never by path, so that one row is all `coil package` needs. On Linux the executable links `libtls.so` by name and checks its hash when it is built ([#17](https://github.com/ardax-corp/coil-tls/issues/17)).
 
+### Linking libtls into the executable
+
+`make artifact` also writes `native/libtls.a`. Link it into an AOT executable and the app needs no `libtls.so` at run time:
+
+```bash
+coil package --root ../coil-tls/src --allow-dload tls --dload-trusted tls --allow-net \
+  --link-static tls=../coil-tls/native/libtls.a -o app main.coil
+```
+
+`libtls.a` is not cargo's staticlib as it is: that one carries its own copy of Rust std, which clashes with the coil runtime's at link time (duplicate `rust_eh_personality` and friends). `native/prelink.sh` pre-links it into one object whose only global symbols are the `coil_tls_*` C API. The edge release archives (`coil-tls-native-<triple>.tar.gz`) ship both libraries, for Linux x86-64 (glibc and musl) and ARM64, macOS ARM64 and Windows (gnu).
+
 Then:
 
 ```coil
