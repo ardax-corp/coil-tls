@@ -113,13 +113,33 @@ jobs:
           echo "$out"
           test "$out" = "ok"
 
+      # libtls.a linked into the executable (`--link-static`): no libtls.so
+      # beside it, and the duplicate Rust std of libtls and the coil runtime
+      # must not clash (native/prelink.sh).
+      - name: Package loopback (static libtls)
+        working-directory: coil-tls
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/pkg-static"
+          mkdir -p "$app"
+          coil package --allow-net --allow-dload tls --dload-trusted tls \
+            --root src --root "${{ steps.coil.outputs.stdlib }}" \
+            --link-static tls=native/libtls.a -o "$app/loopback" examples/loopback.coil
+          if ldd "$app/loopback" | grep -q libtls; then
+            echo "the static loopback still links libtls.so" >&2
+            exit 1
+          fi
+          out=$(cd "$RUNNER_TEMP" && "$app/loopback")
+          echo "$out"
+          test "$out" = "ok"
+
       # The library CI built and tested, as the edge / release asset (the
       # `publish` job below).
       - name: Package native library
         working-directory: coil-tls
         run: |
           mkdir -p dist/pkg/native
-          cp native/libtls.so dist/pkg/native/
+          cp native/libtls.so native/libtls.a dist/pkg/native/
           tar -C dist/pkg -czf dist/coil-tls-native-x86_64-unknown-linux-gnu.tar.gz native
 
       - uses: actions/upload-artifact@v4
@@ -129,8 +149,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # macOS and Windows builds of the native library, for the edge / release
-  # assets only: pull requests build and test on Linux alone.
+  # macOS, Windows, Linux ARM64 and musl builds of the native library, for
+  # the edge / release assets only: pull requests build and test on Linux
+  # x86-64 alone.
   native-release:
     name: native (${{ matrix.id }})
     if: github.event_name == 'push'
@@ -146,6 +167,14 @@ jobs:
             triple: x86_64-pc-windows-gnu
             os: windows-latest
             windows: true
+          - id: linux-arm64
+            triple: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          # Built inside Alpine, for musl hosts (spool ships a musl build).
+          - id: linux-musl
+            triple: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            musl: true
     steps:
       - uses: actions/checkout@v4
 
@@ -161,13 +190,26 @@ jobs:
             mingw-w64-x86_64-toolchain
 
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !matrix.musl }}
         with:
           toolchain: ${{ matrix.windows && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
 
       - name: Build
-        if: ${{ !matrix.windows }}
+        if: ${{ !matrix.windows && !matrix.musl }}
         working-directory: native
         run: make artifact
+
+      # A musl cdylib needs `-crt-static`; the static library is what musl
+      # hosts link (spool's musl build).
+      - name: Build (musl / Alpine)
+        if: matrix.musl
+        run: |
+          docker run --rm -v "$PWD":/src -w /src/native alpine:3.21 sh -c '
+            set -eu
+            apk add --no-cache build-base binutils cargo rust make
+            RUSTFLAGS="-C target-feature=-crt-static" make artifact
+          '
+          sudo chown -R "$(id -u):$(id -g)" .
 
       - name: Build (Windows gnu)
         if: matrix.windows
@@ -183,12 +225,13 @@ jobs:
         run: |
           set -euo pipefail
           lib=""
-          for f in native/libtls.dylib native/libtls.dll native/tls.dll; do
+          for f in native/libtls.so native/libtls.dylib native/libtls.dll native/tls.dll; do
             if [ -f "$f" ]; then lib="$f"; fi
           done
           test -n "$lib"
+          test -f native/libtls.a
           mkdir -p dist/pkg/native
-          cp "$lib" dist/pkg/native/
+          cp "$lib" native/libtls.a dist/pkg/native/
           tar -C dist/pkg -czf "dist/coil-tls-native-${{ matrix.triple }}.tar.gz" native
           ls -la dist
 
@@ -245,7 +288,7 @@ jobs:
           Built: $(date -u '+%Y-%m-%d %H:%M UTC')
 
           Not a stable release: the archives and this tag are replaced on every build.
-          \`coil-tls-native-<triple>.tar.gz\` holds \`native/libtls.*\` (unpack it in the package root); \`SHA256SUMS\` lists the archives and the libraries (for \`--dload-pin\`)."
+          \`coil-tls-native-<triple>.tar.gz\` holds \`native/libtls.*\` (unpack it in the package root): the shared library and \`libtls.a\` for \`coil package --link-static tls=native/libtls.a\`; \`SHA256SUMS\` lists the archives and the libraries (for \`--dload-pin\`)."
           if gh release view edge >/dev/null 2>&1; then
             gh release edit edge --prerelease --title "edge" --notes "$notes"
           else
@@ -265,6 +308,6 @@ jobs:
           tag="$GITHUB_REF_NAME"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --verify-tag --title "$tag" \
-              --notes "coil-tls $tag: \`coil-tls-native-<triple>.tar.gz\` holds \`native/libtls.*\` (unpack it in the package root); \`SHA256SUMS\` lists the archives and the libraries (for \`--dload-pin\`)."
+              --notes "coil-tls $tag: \`coil-tls-native-<triple>.tar.gz\` holds \`native/libtls.*\` (unpack it in the package root): the shared library and \`libtls.a\` for \`coil package --link-static tls=native/libtls.a\`; \`SHA256SUMS\` lists the archives and the libraries (for \`--dload-pin\`)."
           fi
           gh release upload "$tag" dist/*.tar.gz dist/SHA256SUMS --clobber
