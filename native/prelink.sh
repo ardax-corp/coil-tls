@@ -28,8 +28,9 @@ nm -g "$in" 2>/dev/null \
 
 case "$(uname -s)" in
   Darwin)
-    ld -r -arch "$(uname -m)" -exported_symbols_list "$tmp/syms" \
-      -all_load "$in" -o "$tmp/tls.o"
+    # Through the compiler driver: a bare `ld -r` needs -platform_version.
+    cc -r -nostdlib -Wl,-exported_symbols_list,"$tmp/syms" \
+      -Wl,-all_load "$in" -o "$tmp/tls.o"
     ;;
   *)
     ld -r --whole-archive "$in" -o "$tmp/all.o"
