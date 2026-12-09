@@ -207,16 +207,25 @@ jobs:
         if: matrix.rosetta
         run: |
           arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-          # The first x86_64 rustc run is translated by Rosetta and can outlast
-          # rustup's version-read timeout: retry once the translation is cached.
-          for i in 1 2 3 4; do
-            rustup toolchain install stable-x86_64-apple-darwin --profile minimal --force-non-host && break
-            test "$i" -lt 4 || exit 1
-            sleep 15
+          # The first x86_64 rustc run is translated by Rosetta, which can
+          # outlast rustup's version-read timeout (it then refuses `rustup
+          # default`): run rustc once by hand to warm the translation, then
+          # retry.
+          tc=stable-x86_64-apple-darwin
+          rustup toolchain install "$tc" --profile minimal --force-non-host || true
+          rustc_bin="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$tc/bin/rustc"
+          for i in 1 2 3 4 5 6; do
+            "$rustc_bin" --version && break
+            test "$i" -lt 6 || exit 1
+            sleep 10
           done
-          rustup default stable-x86_64-apple-darwin
+          for i in 1 2 3 4; do
+            rustup default "$tc" && break
+            test "$i" -lt 4 || exit 1
+            sleep 10
+          done
           file "$(rustup which rustc)"
-          "$(rustup which rustc)" --version
+          rustc --version
 
       - name: Build
         if: ${{ !matrix.windows && !matrix.musl && !matrix.rosetta }}
