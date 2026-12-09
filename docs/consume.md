@@ -39,7 +39,7 @@ coil package --root ../coil-tls/src --allow-dload tls --dload-trusted tls --allo
   --link-static tls=../coil-tls/native/libtls.a -o app main.coil
 ```
 
-`libtls.a` is not cargo's staticlib as it is: that one carries its own copy of Rust std, which clashes with the coil runtime's at link time (duplicate `rust_eh_personality` and friends). `native/prelink.sh` pre-links it into one object whose only global symbols are the `coil_tls_*` C API. The edge release archives (`coil-tls-native-<triple>.tar.gz`) ship both libraries, for Linux x86-64 (glibc and musl) and ARM64, macOS ARM64 and Windows (gnu).
+`libtls.a` is not cargo's staticlib as it is: that one carries its own copy of Rust std, which clashes with the coil runtime's at link time (duplicate `rust_eh_personality` and friends). `native/prelink.sh` pre-links it into one object whose only global symbols are the `coil_tls_*` C API. The edge release archives (`coil-tls-native-<triple>.tar.gz`) ship both libraries, for Linux x86-64 (glibc and musl) and ARM64, macOS (ARM64 and Intel x86-64) and Windows (gnu).
 
 Then:
 
