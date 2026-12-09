@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  # Builds the macOS / Windows / ARM64 / musl native libraries on a branch
+  # (the publish job stays push-only).
+  workflow_dispatch:
 
 # A new push to a pull request cancels that PR's older runs. Runs on the
 # default branch are never cancelled once started.
@@ -154,7 +157,7 @@ jobs:
   # x86-64 alone.
   native-release:
     name: native (${{ matrix.id }})
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -163,6 +166,12 @@ jobs:
           - id: macos
             triple: aarch64-apple-darwin
             os: macos-latest
+          # Intel Mac: the x86_64 toolchain runs under Rosetta 2 on the arm64
+          # runner (the Intel runners queue for hours).
+          - id: macos-x86_64
+            triple: x86_64-apple-darwin
+            os: macos-latest
+            rosetta: true
           - id: windows-gnu
             triple: x86_64-pc-windows-gnu
             os: windows-latest
@@ -190,14 +199,44 @@ jobs:
             mingw-w64-x86_64-toolchain
 
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ !matrix.musl }}
+        if: ${{ !matrix.musl && !matrix.rosetta }}
         with:
           toolchain: ${{ matrix.windows && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
 
+      - name: Install Rust toolchain (x86_64 under Rosetta 2)
+        if: matrix.rosetta
+        run: |
+          arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+          # The first x86_64 rustc run is translated by Rosetta, which can
+          # outlast rustup's version-read timeout: run rustc once by hand to
+          # warm the translation, then retry.
+          tc=stable-x86_64-apple-darwin
+          rustup toolchain install "$tc" --profile minimal --force-non-host || true
+          rustc_bin="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$tc/bin/rustc"
+          for i in 1 2 3 4 5 6; do
+            "$rustc_bin" --version && break
+            test "$i" -lt 6 || exit 1
+            sleep 10
+          done
+          # `rustup default` refuses a non-host toolchain: select it by env.
+          echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
+          export RUSTUP_TOOLCHAIN="$tc"
+          file "$(rustup which rustc)"
+          rustc --version
+
       - name: Build
-        if: ${{ !matrix.windows && !matrix.musl }}
+        if: ${{ !matrix.windows && !matrix.musl && !matrix.rosetta }}
         working-directory: native
         run: make artifact
+
+      # `arch -x86_64` makes make, sh and cc (prelink.sh) default to x86_64.
+      - name: Build (x86_64 under Rosetta 2)
+        if: matrix.rosetta
+        working-directory: native
+        run: |
+          arch -x86_64 make artifact
+          file libtls.dylib libtls.a
+          lipo -archs libtls.dylib | grep -qx x86_64
 
       # A musl cdylib needs `-crt-static`; the static library is what musl
       # hosts link (spool's musl build).
