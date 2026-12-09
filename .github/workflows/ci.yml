@@ -208,9 +208,8 @@ jobs:
         run: |
           arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
           # The first x86_64 rustc run is translated by Rosetta, which can
-          # outlast rustup's version-read timeout (it then refuses `rustup
-          # default`): run rustc once by hand to warm the translation, then
-          # retry.
+          # outlast rustup's version-read timeout: run rustc once by hand to
+          # warm the translation, then retry.
           tc=stable-x86_64-apple-darwin
           rustup toolchain install "$tc" --profile minimal --force-non-host || true
           rustc_bin="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$tc/bin/rustc"
@@ -219,11 +218,9 @@ jobs:
             test "$i" -lt 6 || exit 1
             sleep 10
           done
-          for i in 1 2 3 4; do
-            rustup default "$tc" && break
-            test "$i" -lt 4 || exit 1
-            sleep 10
-          done
+          # `rustup default` refuses a non-host toolchain: select it by env.
+          echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
+          export RUSTUP_TOOLCHAIN="$tc"
           file "$(rustup which rustc)"
           rustc --version
 
