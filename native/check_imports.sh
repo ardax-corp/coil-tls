@@ -20,7 +20,7 @@ printf 'extern int coil_tls_client_enable(void);\nint main(void) { return (int)(
 "$objdump" -p "$tmp/m.exe" > "$tmp/p"
 
 # Each DLL's block of the import table: "DLL Name: X" and its member lines.
-awk '/DLL Name:/ { dll = $3 } dll != "" && /^\t[0-9a-f]+\t/ { print dll, $NF }' "$tmp/p" > "$tmp/imports"
+awk '/DLL Name:/ { dll = $3 } dll != "" && /^\t[0-9a-f]+[ \t]/ { print dll, $NF }' "$tmp/p" > "$tmp/imports"
 if ! grep -q '^bcryptprimitives.dll ProcessPrng$' "$tmp/imports"; then
   echo "check_imports: ProcessPrng is not imported from bcryptprimitives.dll:" >&2
   grep -A3 'DLL Name: bcryptprimitives' "$tmp/p" >&2 || true
