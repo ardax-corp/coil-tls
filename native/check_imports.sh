@@ -24,6 +24,9 @@ awk '/DLL Name:/ { dll = $3 } dll != "" && /^\t[0-9a-f]+\t/ { print dll, $3 }' "
 if ! grep -q '^bcryptprimitives.dll ProcessPrng$' "$tmp/imports"; then
   echo "check_imports: ProcessPrng is not imported from bcryptprimitives.dll:" >&2
   grep -A3 'DLL Name: bcryptprimitives' "$tmp/p" >&2 || true
+  echo "check_imports: members of $lib:" >&2
+  "${AR:-ar}" t "$lib" >&2
+  "${NM:-nm}" "$lib" 2>/dev/null | grep -i 'prng\|_head_\|_iname' >&2 || true
   exit 1
 fi
 echo "check_imports: ok ($(wc -l < "$tmp/imports" | tr -d ' ') imported functions)"
