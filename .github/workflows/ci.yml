@@ -258,6 +258,7 @@ jobs:
           cargo_bin="$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/bin"
           export PATH="$MINGW_PREFIX/bin:$cargo_bin:/usr/bin:$PATH"
           make artifact
+          sh check_imports.sh libtls.a
 
       - name: Package native library
         shell: bash
