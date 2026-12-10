@@ -40,11 +40,11 @@ case "${PRELINK_OS:-$(uname -s)}" in
     # out of its DLL's import table (its slot is never patched; the first
     # call crashes). So those members stay as they are, beside the
     # pre-linked rest, which keeps its references to them.
-    "${AR:-ar}" t "$in" > "$tmp/members"
     mkdir "$tmp/imports"
-    while IFS= read -r m; do
-      case "$m" in *.dll*.o) printf '%s\n' "$m" ;; esac
-    done < "$tmp/members" > "$tmp/stubs"
+    "${OBJDUMP:-objdump}" -h "$in" | awk '
+      / file format / { m = $1; sub(/:$/, "", m) }
+      $2 ~ /^\.idata\$/ && !seen[m]++ { print m }' > "$tmp/stubs"
+    echo "prelink: $(wc -l < "$tmp/stubs" | tr -d ' ') raw-dylib import members kept apart"
     cp "$in" "$tmp/rest.a"
     while IFS= read -r m; do
       (cd "$tmp/imports" && "${AR:-ar}" x "$tmp/rest.a" "$m")
