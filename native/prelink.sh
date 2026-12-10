@@ -26,11 +26,32 @@ nm -g "$in" 2>/dev/null \
   | awk '$2 == "T" && $3 ~ /^_?coil_tls_/ { print $3 }' | sort -u > "$tmp/syms"
 [ -s "$tmp/syms" ] || { echo "prelink: no coil_tls_* symbols in $in" >&2; exit 1; }
 
-case "$(uname -s)" in
+case "${PRELINK_OS:-$(uname -s)}" in
   Darwin)
     # Through the compiler driver: a bare `ld -r` needs -platform_version.
     cc -r -nostdlib -Wl,-exported_symbols_list,"$tmp/syms" \
       -Wl,-all_load "$in" -o "$tmp/tls.o"
+    ;;
+  MINGW*|MSYS*|CYGWIN*)
+    # Rust std imports some functions by raw-dylib stub (ProcessPrng from
+    # bcryptprimitives.dll): archive members of .idata sections, a head, one
+    # per function and a tail, that the final link must lay out in that
+    # order. Folded into one object they lose it, and the function drops
+    # out of its DLL's import table (its slot is never patched; the first
+    # call crashes). So those members stay as they are, beside the
+    # pre-linked rest, which keeps its references to them.
+    mkdir "$tmp/imports"
+    "${OBJDUMP:-objdump}" -h "$in" | awk '
+      / file format / { m = $1; sub(/:$/, "", m) }
+      $2 ~ /^\.idata\$/ && !seen[m]++ { print m }' > "$tmp/stubs"
+    echo "prelink: $(wc -l < "$tmp/stubs" | tr -d ' ') raw-dylib import members kept apart"
+    cp "$in" "$tmp/rest.a"
+    while IFS= read -r m; do
+      (cd "$tmp/imports" && "${AR:-ar}" x "$tmp/rest.a" "$m")
+      "${AR:-ar}" d "$tmp/rest.a" "$m"
+    done < "$tmp/stubs"
+    "${LD:-ld}" -r --whole-archive "$tmp/rest.a" -o "$tmp/all.o"
+    "${OBJCOPY:-objcopy}" --keep-global-symbols="$tmp/syms" "$tmp/all.o" "$tmp/tls.o"
     ;;
   *)
     ld -r --whole-archive "$in" -o "$tmp/all.o"
@@ -39,5 +60,9 @@ case "$(uname -s)" in
 esac
 
 rm -f "$out"
-ar rcs "$out" "$tmp/tls.o"
+"${AR:-ar}" rcs "$out" "$tmp/tls.o"
+if [ -s "$tmp/stubs" ]; then
+  while IFS= read -r m; do "${AR:-ar}" q "$out" "$tmp/imports/$m"; done < "$tmp/stubs"
+  "${AR:-ar}" s "$out"
+fi
 echo "prelink: $out ($(wc -l < "$tmp/syms" | tr -d ' ') coil_tls_* symbols)"
